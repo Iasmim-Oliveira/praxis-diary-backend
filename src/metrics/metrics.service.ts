@@ -65,5 +65,19 @@ export class MetricsService {
   constructor() {
     // CPU, memória, heap, event loop lag, GC — saúde do processo Node.
     collectDefaultMetrics({ register: this.registry });
+
+    // Prática recomendada do Prometheus: criar em 0 toda série de label
+    // conhecida. Sem isso a série só nasce no primeiro evento, e o
+    // increase()/rate() não enxerga esse primeiro incremento (não há amostra
+    // anterior) — um teste curto de força bruta não apareceria no gráfico.
+    for (const result of ['success', 'failure'] as const) {
+      this.authLogins.labels(result).inc(0);
+    }
+    for (const rescheduled of ['true', 'false'] as const) {
+      this.appointmentsUpdated.labels(rescheduled).inc(0);
+    }
+    for (const operation of ['create', 'update'] as const) {
+      this.appointmentConflicts.labels(operation).inc(0);
+    }
   }
 }

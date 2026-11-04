@@ -100,13 +100,25 @@ import type { JwtPayload } from './auth/interfaces/jwt-payload.interface';
     // RedisThrottlerStorage vem de um módulo próprio (injetado, não criado
     // com `new` aqui dentro) justamente para poder ser substituído por um
     // mock nos testes e2e, igual o PrismaService.
+    //
+    // THROTTLE_LIMIT existe só para o teste de carga (ver OBSERVABILITY.md):
+    // todo o tráfego do k6 sai de um único IP e bateria no limite de 100/min
+    // em segundos. É ignorado em produção, para nenhum deploy desligar a
+    // proteção por engano. Login/register mantêm o limite próprio de 5/min.
     ThrottlerModule.forRootAsync({
       imports: [RedisThrottlerStorageModule],
-      inject: [RedisThrottlerStorage],
-      useFactory: (storage: RedisThrottlerStorage) => ({
-        throttlers: [{ ttl: 60000, limit: 100 }],
-        storage,
-      }),
+      inject: [RedisThrottlerStorage, ConfigService],
+      useFactory: (storage: RedisThrottlerStorage, config: ConfigService) => {
+        const override = Number(config.get<string>('THROTTLE_LIMIT'));
+        const limit =
+          config.get<string>('NODE_ENV') !== 'production' &&
+          Number.isInteger(override) &&
+          override > 0
+            ? override
+            : 100;
+
+        return { throttlers: [{ ttl: 60000, limit }], storage };
+      },
     }),
     MetricsModule,
     PrismaModule,
