@@ -21,7 +21,9 @@
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-    "test:e2e": "jest --config ./test/jest-e2e.json"
+    "test:e2e": "jest --config ./test/jest-e2e.json",
+    "test:load": "docker run --rm -i --add-host=host.docker.internal:host-gateway -e ADMIN_EMAIL -e ADMIN_PASSWORD -e VUS -e DURATION -v \"$(pwd)/load-tests:/scripts:ro\" grafana/k6:1.3.0 run /scripts/rnf04-latency.js",
+    "test:scenarios": "node load-tests/security-scenarios.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",

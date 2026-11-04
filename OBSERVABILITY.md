@@ -113,7 +113,7 @@ Os buckets incluem `0.5` de propósito: é o limite do **RNF04** (< 500 ms). A f
 
 **Processo Node.js** (métricas padrão do `prom-client`): `process_cpu_*`, `process_resident_memory_bytes`, `nodejs_heap_*`, `nodejs_eventloop_lag_*`, `nodejs_gc_*` etc.
 
-Contadores com labels só aparecem no `/metrics` depois do primeiro evento. Por exemplo, `appointment_conflicts_total` surge no primeiro conflito.
+Os contadores de negócio nascem **em 0 para todos os valores de label conhecidos** (`success`/`failure`, `create`/`update`, `true`/`false`). É a prática recomendada do Prometheus: uma série que só nasce no primeiro evento tem esse primeiro incremento invisível para o `increase()`/`rate()`, porque não há amostra anterior para comparar.
 
 ### Rótulo `route`: template, não URL
 
@@ -156,8 +156,8 @@ O datasource e o dashboard são carregados por **provisioning**: o Grafana já s
 | Seção | Painéis |
 |---|---|
 | **Visão geral** | Requisições/s · Latência p95 (verde < 250 ms, laranja < 500 ms, vermelho ≥ 500 ms) · Fração dentro do RNF04 · Taxa de erros 5xx |
-| **HTTP** | Requisições/s por rota · Latência p95 por rota (com linha em 500 ms) · Respostas por status · Logins por resultado |
-| **Negócio** | Agendamentos criados/editados/cancelados · Bloqueios por RN01 e RN04 |
+| **HTTP** | Requisições/s por rota · Latência p95 por rota (linha em 500 ms; legenda com média e máximo) · Respostas por status (barras empilhadas, cor fixa por status, total na legenda) · Logins (sucesso, falha e bloqueadas pelo rate limit) |
+| **Negócio** | Agendamentos criados/editados/cancelados · Regras de negócio bloqueando operações (RN01 ao criar e ao reagendar, RN04) |
 | **Processo Node.js** | Memória (RSS e heap) · Event loop lag p99 |
 
 ### Editar o dashboard
@@ -199,6 +199,96 @@ NODE_ENV=production METRICS_TOKEN=token-local node dist/src/main
 O `METRICS_TOKEN` é necessário porque, em produção, a API não sobe sem ele.
 
 Os testes e2e (`npm run test:e2e`) cobrem o `X-Request-Id`, o label `route` com template, o contador de login, a proteção por `METRICS_TOKEN` e a recusa de subir em produção sem o token.
+
+---
+
+## Gerando evidências para o TCC
+
+Os painéis só valem como resultado se mostrarem dados de um cenário conhecido e descrito. Há dois roteiros prontos, em `load-tests/`:
+
+| Roteiro | Comando | Gera dados para |
+|---|---|---|
+| Teste de carga do RNF04 (k6) | `npm run test:load` | Latência p95 por rota · Dentro do RNF04 (< 500 ms) |
+| Cenários de segurança e regras de negócio | `npm run test:scenarios` | Respostas por status · Logins · Regras de negócio bloqueando operações |
+
+**Rode um de cada vez, com a API reiniciada entre eles.** O teste de carga exige o rate limit desligado, e os cenários exigem o rate limit ligado.
+
+Os dois precisam de um usuário **ADMIN** existente, informado por `ADMIN_EMAIL` e `ADMIN_PASSWORD`. Esse admin cria os dados de apoio (serviço e cliente marcados `[carga]` e `[cenários]`). Os dados ficam no banco local.
+
+### Figura 1: RNF04, latência sob carga constante
+
+1. Suba a API com o rate limit global desligado e logs só de aviso. Todo o tráfego do k6 sai de um único IP e bateria no limite de 100 req/min em segundos. Os logs de cada requisição no terminal também atrapalhariam a medição.
+
+   ```bash
+   npm run build
+   THROTTLE_LIMIT=100000 LOG_LEVEL=warn node dist/src/main
+   ```
+
+2. Rode a carga. O padrão é 20 usuários virtuais por 5 minutos, e cada um repete um ciclo de leituras com 1 s de pausa:
+
+   ```bash
+   ADMIN_EMAIL=<email> ADMIN_PASSWORD=<senha> VUS=20 DURATION=5m npm run test:load
+   ```
+
+   O ciclo de leituras é:
+   - `GET /appointments` da semana;
+   - `GET /appointments/availability` de amanhã;
+   - `GET /clients`;
+   - `GET /services`.
+
+   O k6 roda via Docker (`grafana/k6:1.3.0`), sem instalação. Ao final, ele imprime p95, p99, taxa de erro e total de requisições, e marca ✓/✗ nos limites `p(95)<500` e `taxa de erro < 1%`. **Anote esses números**: são os valores exatos para o texto.
+
+3. No Grafana, ajuste o intervalo de tempo para **cobrir exatamente o teste** (seletor de tempo → "Absolute time range"). Capture o painel **Latência p95 por rota**, cuja legenda traz a média e o máximo de cada rota, e o cartão **Dentro do RNF04 (< 500 ms)**. Para exportar só um painel: menu do painel → **Share → Snapshot**, ou **Inspect → Panel JSON**, ou um print da tela com o painel em modo "View" (tecla `v`).
+
+Modelo de legenda:
+
+> Figura X — Latência p95 por rota durante teste de carga com k6 1.3.0: 20 usuários virtuais constantes por 5 minutos, cada um executando listagem de agendamentos da semana, consulta de disponibilidade, listagem de clientes e de serviços, com 1 s de pausa por ciclo (N requisições no total). Linha vermelha: limite de 500 ms do RNF04. p95 global medido pelo k6: N ms; taxa de erros: N%. Ambiente: API e banco em uma única máquina local (<processador, memória>), API em modo desenvolvimento com rate limit global desativado para o teste. Fonte: Autor (2026).
+
+**Cite na legenda (ou no texto) que o rate limit global foi desativado durante a medição e explique o motivo** (todo o tráfego sai de um IP). É um parâmetro do cenário, não uma fraqueza da API. Os cenários de segurança da Figura 2 mostram o rate limit funcionando. O `THROTTLE_LIMIT` é ignorado com `NODE_ENV=production`.
+
+### Figura 2: segurança, regras de negócio e rate limit
+
+1. Reinicie a API **com o rate limit padrão** (sem `THROTTLE_LIMIT`):
+
+   ```bash
+   LOG_LEVEL=warn node dist/src/main     # ou npm run start:dev
+   ```
+
+2. Rode os cenários. O padrão é 6 rodadas, uma a cada 20 s (cerca de 2 minutos):
+
+   ```bash
+   ADMIN_EMAIL=<email> ADMIN_PASSWORD=<senha> npm run test:scenarios
+   ```
+
+   Cada rodada, executada como um usuário comum (`cenarios@praxis.test`, criado na primeira execução), provoca:
+
+   | Cenário | Resposta esperada | Painel |
+   |---|---|---|
+   | Requisição sem token e com token inválido | 401 | Respostas por status |
+   | USER acessando `GET /users` e `POST /services` | 403 (RBAC) | Respostas por status |
+   | Cliente com nome curto e e-mail inválido | 400 (validação) | Respostas por status |
+   | Cliente inexistente | 404 | Respostas por status |
+   | Criar dois agendamentos no mesmo horário | 409, RN01 (create) | Respostas por status · Regras de negócio |
+   | Reagendar um agendamento para um horário ocupado | 409, RN01 (update) | Respostas por status · Regras de negócio |
+   | Cancelar um agendamento que começa em menos de 60 min | 409, RN04 | Respostas por status · Regras de negócio |
+   | 3 logins com senha errada por rodada (força bruta) | 401 nos 5 primeiros por minuto, depois 429 | Logins · Respostas por status |
+   | Cadastro com e-mail já existente (uma vez) | 409 | Respostas por status |
+
+   O script imprime o início, o fim e uma **tabela com a contagem exata de cada status**. Use essa tabela para os números do texto.
+
+3. Espere uns 30 s (dois scrapes do Prometheus). Ajuste o intervalo do Grafana para cobrir o início e o fim impressos e capture os painéis **Respostas por status**, **Logins** e **Regras de negócio bloqueando operações**.
+
+Modelo de legenda:
+
+> Figura Y — Respostas da API por código de status durante a execução de cenários de segurança e de regras de negócio (6 rodadas em 2 minutos): requisições sem token ou com token inválido (401), acesso de usuário comum a rotas administrativas (403), payloads inválidos (400), conflitos de horário e cancelamento fora do prazo (409) e tentativas repetidas de login com senha errada, barradas pelo rate limit de 5 tentativas por minuto (429). Fonte: Autor (2026).
+
+> Figura Z — Tentativas de login durante um ataque simulado de força bruta: as falhas por credenciais inválidas cessam ao atingir o limite de 5 tentativas por minuto por IP, e as tentativas seguintes são bloqueadas pelo rate limit (429) antes de qualquer verificação de senha. Fonte: Autor (2026).
+
+### Cuidados ao ler os números
+
+- **Os valores do Prometheus são aproximados.** O `increase()` extrapola para a janela inteira, então 3 eventos podem aparecer como 3,1. Para números exatos, use o resumo do k6 e a tabela do script de cenários. Use o Grafana para mostrar a forma e o comportamento ao longo do tempo.
+- **O primeiro evento de uma série nova não aparece no gráfico.** Isso acontece com uma combinação rota/status que ainda não existia, por exemplo o primeiro 429 desde que a API subiu. O Prometheus precisa de duas amostras para calcular um aumento. As rodadas repetidas do script existem por isso: da segunda em diante, tudo aparece. Se a API acabou de ser reiniciada, considere rodar os cenários duas vezes e capturar a segunda.
+- **Grave o ambiente usado** (máquina, Node, modo dev ou build, `LOG_LEVEL`). Latência medida numa máquina local não é latência de produção, e a legenda deve dizer isso.
 
 ## Como estender
 

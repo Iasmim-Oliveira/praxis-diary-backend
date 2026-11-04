@@ -87,6 +87,9 @@ npm run format        # formata o código com Prettier
 npm run test          # testes unitários
 npm run test:e2e      # testes end-to-end
 npm run test:cov      # testes com relatório de cobertura
+
+npm run test:load       # teste de carga do RNF04 com k6 (via Docker) — ver OBSERVABILITY.md
+npm run test:scenarios  # cenários de segurança e regras de negócio para o dashboard
 ```
 
 Comandos úteis do Prisma:
@@ -107,6 +110,7 @@ prisma/
   migrations/           # histórico de migrations do banco
 docs/
   decisions/            # ADRs — decisões arquiteturais e o porquê de cada uma
+load-tests/             # teste de carga (k6) e cenários que alimentam o dashboard
 observability/
   prometheus/           # configuração de scrape do Prometheus
   grafana/              # datasource e dashboards provisionados
