@@ -15,7 +15,7 @@
     "to": "now"
   },
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "panels": [
     {
       "id": 1,
@@ -378,7 +378,7 @@
       "id": 8,
       "type": "timeseries",
       "title": "Latência p95 por rota",
-      "description": "Linha vermelha: limite de 500 ms do RNF04.",
+      "description": "p95 da latência por rota. Linha vermelha: limite de 500 ms do RNF04. Legenda: média e máximo do p95 no período.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -435,9 +435,15 @@
       },
       "options": {
         "legend": {
-          "displayMode": "list",
+          "displayMode": "table",
           "placement": "bottom",
-          "showLegend": true
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "sortBy": "Max",
+          "sortDesc": true
         },
         "tooltip": {
           "mode": "multi",
@@ -449,7 +455,7 @@
       "id": 9,
       "type": "timeseries",
       "title": "Respostas por status",
-      "description": "401 = sem token/token inválido; 429 = rate limit; 409 = regra de negócio.",
+      "description": "Requisições por status no intervalo. 2xx: sucesso. 400: validação. 401: autenticação barrou (sem token/token inválido/login errado). 403: RBAC barrou. 404: não encontrado. 409: regra de negócio (conflito de horário, cancelamento fora do prazo). 429: rate limit.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -466,7 +472,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (status_code) (rate(http_request_duration_seconds_count[$__rate_interval]))",
+          "expr": "sum by (status_code) (increase(http_request_duration_seconds_count[$__rate_interval]))",
           "legendFormat": "{{status_code}}",
           "refId": "A",
           "range": true
@@ -474,18 +480,22 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "reqps",
+          "unit": "short",
           "color": {
             "mode": "palette-classic"
           },
           "custom": {
-            "drawStyle": "line",
-            "lineWidth": 2,
-            "fillOpacity": 10,
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 80,
             "showPoints": "never",
             "spanNulls": true,
             "thresholdsStyle": {
               "mode": "off"
+            },
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
             }
           },
           "thresholds": {
@@ -496,15 +506,185 @@
                 "value": null
               }
             ]
-          }
+          },
+          "decimals": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "200"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "201"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "semi-dark-green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "204"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "light-green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "304"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "super-light-green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "400"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "401"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "403"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "semi-dark-orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "404"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "409"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "429"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "500"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "dark-red"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "sum"
+          ]
         },
         "tooltip": {
           "mode": "multi",
@@ -516,7 +696,7 @@
       "id": 10,
       "type": "timeseries",
       "title": "Logins",
-      "description": "Tentativas de login por resultado. Pico de falhas pode indicar ataque de força bruta.",
+      "description": "Tentativas de login por resultado. Bloqueadas (429) são as que o rate limit (5/min por IP) barrou antes de verificar a senha: num ataque de força bruta, as falhas param e os 429 assumem.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -533,9 +713,29 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (result) (increase(auth_login_attempts_total[$__rate_interval]))",
-          "legendFormat": "{{result}}",
+          "expr": "sum(increase(auth_login_attempts_total{result=\"success\"}[$__rate_interval]))",
+          "legendFormat": "sucesso",
           "refId": "A",
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(auth_login_attempts_total{result=\"failure\"}[$__rate_interval]))",
+          "legendFormat": "falha (credenciais inválidas)",
+          "refId": "B",
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(http_request_duration_seconds_count{route=\"/auth/login\",status_code=\"429\"}[$__rate_interval])) or vector(0)",
+          "legendFormat": "bloqueada pelo rate limit (429)",
+          "refId": "C",
           "range": true
         }
       ],
@@ -546,9 +746,9 @@
             "mode": "palette-classic"
           },
           "custom": {
-            "drawStyle": "line",
-            "lineWidth": 2,
-            "fillOpacity": 10,
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 80,
             "showPoints": "never",
             "spanNulls": true,
             "thresholdsStyle": {
@@ -563,15 +763,65 @@
                 "value": null
               }
             ]
-          }
+          },
+          "decimals": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "sucesso"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "falha (credenciais inválidas)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "bloqueada pelo rate limit (429)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
-          "displayMode": "list",
+          "displayMode": "table",
           "placement": "bottom",
-          "showLegend": true
+          "showLegend": true,
+          "calcs": [
+            "sum"
+          ]
         },
         "tooltip": {
           "mode": "multi",
@@ -683,7 +933,7 @@
       "id": 13,
       "type": "timeseries",
       "title": "Regras de negócio bloqueando operações",
-      "description": "RN01: conflito de horário. RN04: cancelamento sem antecedência mínima.",
+      "description": "Operações recusadas pelas regras de negócio. RN01: novo agendamento ou reagendamento em horário já ocupado. RN04: cancelamento com menos de 60 minutos de antecedência.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -701,7 +951,7 @@
             "uid": "prometheus"
           },
           "expr": "sum by (operation) (increase(appointment_conflicts_total[$__rate_interval]))",
-          "legendFormat": "conflito RN01 ({{operation}})",
+          "legendFormat": "RN01 conflito de horário ({{operation}})",
           "refId": "A",
           "range": true
         },
@@ -711,7 +961,7 @@
             "uid": "prometheus"
           },
           "expr": "sum(increase(appointment_cancellations_rejected_total[$__rate_interval]))",
-          "legendFormat": "cancelamento recusado RN04",
+          "legendFormat": "RN04 cancelamento recusado",
           "refId": "B",
           "range": true
         }
@@ -723,9 +973,9 @@
             "mode": "palette-classic"
           },
           "custom": {
-            "drawStyle": "line",
-            "lineWidth": 2,
-            "fillOpacity": 10,
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 80,
             "showPoints": "never",
             "spanNulls": true,
             "thresholdsStyle": {
@@ -740,15 +990,65 @@
                 "value": null
               }
             ]
-          }
+          },
+          "decimals": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "RN01 conflito de horário (create)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "RN01 conflito de horário (update)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "RN04 cancelamento recusado"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
-          "displayMode": "list",
+          "displayMode": "table",
           "placement": "bottom",
-          "showLegend": true
+          "showLegend": true,
+          "calcs": [
+            "sum"
+          ]
         },
         "tooltip": {
           "mode": "multi",

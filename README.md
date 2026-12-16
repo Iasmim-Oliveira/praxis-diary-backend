@@ -1,116 +1,169 @@
 # Praxis Diary — Backend
 
-API RESTful segura e observável para uma plataforma SaaS de agendamento e gestão de clientes.
+A secure and observable REST API for a scheduling and client management platform for small businesses (clinics, salons, consultancies: anyone who works by appointment).
 
-Este repositório é o backend desenvolvido como parte do Trabalho de Conclusão de Curso **"API Segura com Observabilidade e Boas Práticas de Mercado - Praxis Diary"**, com foco em autenticação/autorização e observabilidade (logs estruturados, métricas e dashboards).
+Built with **NestJS**, **PostgreSQL**, **Redis**, **Prometheus** and **Grafana** as my final-year project in Information Systems (top grade). The focus is not the CRUD itself, but what a production API needs around it: authentication, authorization, abuse protection, data consistency under concurrency, and observability.
 
-## Stack
+## Highlights
 
-- **Node.js** + **TypeScript**
-- **NestJS** — framework da API
-- **PostgreSQL** — banco de dados
-- **Prisma** — ORM / migrations
-- **Redis** — storage compartilhado do rate limiting
-- **Docker Compose** — ambiente local (Postgres, Redis, Prometheus, Grafana)
-- **pino** — logs estruturados
-- **Prometheus** + **Grafana** — métricas e dashboards
-- Swagger/OpenAPI — documentação da API _(planejado)_
+- **Password hashing with argon2id** (OWASP recommended) instead of bcrypt
+- **Stateless JWT auth**: short-lived access tokens (15 min) + refresh tokens (7 days)
+- **Role-based access control (ADMIN / USER)**, with the role carried in the token so authorization needs no database lookup
+- **Redis-backed rate limiting**, shared across API instances: 100 req/min per IP and route, and 5 req/min on login and register
+- **No double bookings, even under concurrency**: a PostgreSQL exclusion constraint on the appointment time range, plus an application pre-check that returns a clear `409`
+- **Concurrency-safe invariants**: exactly one first ADMIN under parallel sign-ups (advisory lock), and the last ADMIN can never be removed
+- **Structured JSON logs** (pino), correlated by `X-Request-Id`
+- **Prometheus metrics**, including business metrics (failed logins, business rules blocking operations), protected by a token in production
+- **Grafana dashboard provisioned as code**: it comes up with `docker compose up`
+- **Architecture Decision Records** for every major decision, with the alternatives and trade-offs
 
-## Status do projeto
+## Request pipeline
 
-- [x] Fundação do projeto (NestJS, Git, Docker Compose)
-- [x] Modelagem inicial de dados
-- [x] Autenticação (JWT + refresh token)
-- [x] Autorização (RBAC)
-- [x] Regras de negócio core (agendamento, clientes, disponibilidade) — ver [ADR 0005](docs/decisions/0005-dominio-de-agendamento.md)
-- [x] Segurança de API (rate limiting, helmet, validação de input, CORS)
-- [x] Observabilidade (logs estruturados, métricas Prometheus) — ver [ADR 0007](docs/decisions/0007-observabilidade.md) e [OBSERVABILITY.md](OBSERVABILITY.md)
-- [x] Dashboards (Grafana)
-- [ ] Documentação (OpenAPI/Swagger)
-- [ ] Testes (unit, integração, e2e)
+Every request goes through three global guards, in this order. Throttled requests are rejected with `429` before any token check or password hashing happens.
 
-As decisões arquiteturais tomadas ao longo do projeto — e o porquê de cada uma — estão documentadas em [`docs/decisions/`](docs/decisions/).
+```mermaid
+flowchart LR
+    R[Request] --> T[ThrottlerGuard<br/>rate limit · Redis]
+    T --> J[JwtAuthGuard<br/>access token]
+    J --> RO[RolesGuard<br/>RBAC]
+    RO --> V[ValidationPipe<br/>DTOs]
+    V --> C[Controller → Service → Prisma]
+    C --> DB[(PostgreSQL<br/>exclusion constraint)]
+```
 
-## Pré-requisitos
+## Results
 
-- Node.js 22.12+ ou 24+ (ver `engines` no `package.json`). Node 22.0–22.11 não é suportado pelo `@nestjs/throttler`, pelo Prisma e pelo `nestjs-pino`. O Node 20 não é suportado: chegou ao fim de vida em abril de 2026 e não recebe mais correções de segurança.
-- npm
-- Docker (usado aqui via [OrbStack](https://orbstack.dev/), mas Docker Desktop também funciona)
+Two experiments, both reproducible with the scripts in [`load-tests/`](load-tests/) and watched live in Grafana:
 
-## Como rodar localmente
+| Experiment | Result |
+|---|---|
+| **Load test** (k6, 20 virtual users, 5 min) | 23,043 requests, **0 failures**, **p95 of 24 ms** (target: < 500 ms) |
+| **Security scenario** (legitimate requests mixed with abuse) | Out of 114 requests, the **74 invalid ones were rejected by the right mechanism** (401, 403, 400, 404, 409, 429), with **zero 5xx** |
+| **Brute force on login** | 10 of 20 login attempts were blocked by the rate limiter **before reaching the password hash**: login p95 dropped from 46–96 ms (argon2id) to < 5 ms |
+| **Horizontal scaling** | With two API instances sharing Redis, the login limit held for the total, not per instance |
 
-1. Clone o repositório e instale as dependências:
+> These numbers come from a local environment (API, database, Redis and load generator on the same machine) and a read-only load profile. They validate the architecture, not production capacity.
 
-   ```bash
-   npm install
-   ```
+## Tech stack
 
-2. Copie o arquivo de variáveis de ambiente de exemplo:
+| Layer | Technology |
+|---|---|
+| Runtime / language | Node.js 22.12+ · TypeScript |
+| Framework | NestJS |
+| Database / ORM | PostgreSQL · Prisma |
+| Rate limiting storage | Redis |
+| Logs | pino (`nestjs-pino`) |
+| Metrics / dashboards | prom-client · Prometheus · Grafana |
+| Tests | Jest · Supertest · k6 |
+| Local environment | Docker Compose |
 
-   ```bash
-   cp .env.example .env
-   ```
+## API overview
 
-   Por padrão, o Postgres do projeto sobe na porta `5433` (não `5432`), para não conflitar com outras instâncias de Postgres que você já tenha rodando localmente. O Redis sobe na `6379` por padrão — ajuste `REDIS_PORT`/`REDIS_URL` no `.env` se essa porta já estiver em uso.
+| Endpoint | Access | Notes |
+|---|---|---|
+| `POST /auth/register` | Public | 5 req/min per IP. The first user becomes ADMIN |
+| `POST /auth/login` | Public | 5 req/min per IP. argon2id verification |
+| `POST /auth/refresh` | Refresh token | Issues a new access token with the user's current role |
+| `GET /users` · `PATCH /users/:id/role` · `DELETE /users/:id` | ADMIN | The last ADMIN can't be demoted or deleted (`409`) |
+| `/services` (CRUD) | ADMIN | Duration in minutes is required |
+| `/clients` (CRUD) | Authenticated | |
+| `POST /appointments` · `PATCH /appointments/:id` | Authenticated | End time derived from the service duration. Time conflicts return `409` |
+| `GET /appointments?from=&to=` | Authenticated | Agenda by period |
+| `POST /appointments/:id/cancel` | Authenticated | Soft cancel, blocked less than 60 min before the appointment |
+| `GET /appointments/availability?serviceId=&date=` | Authenticated | Free slots for the day |
+| `GET /metrics` | Token in production | Prometheus scrape endpoint |
 
-3. Suba o banco de dados, o Redis, o Prometheus e o Grafana:
+## Getting started
 
-   ```bash
-   docker compose up -d
-   ```
-
-   O Grafana fica em http://localhost:3001 (`admin`/`admin`) e o Prometheus em http://localhost:9090 — ver [OBSERVABILITY.md](OBSERVABILITY.md).
-
-4. Aplique as migrations do Prisma (cria as tabelas no banco):
-
-   ```bash
-   npx prisma migrate dev
-   ```
-
-5. Rode a API em modo desenvolvimento (watch mode):
-
-   ```bash
-   npm run start:dev
-   ```
-
-## Scripts disponíveis
+**Requirements:** Node.js 22.12+ or 24+, npm and Docker. Node 20 is not supported: it reached end of life in April 2026.
 
 ```bash
-npm run start        # inicia a API
-npm run start:dev    # inicia em modo watch (recarrega a cada mudança)
-npm run start:prod   # inicia a build de produção (requer `npm run build` antes)
-npm run build        # compila o TypeScript
+# 1. Install dependencies
+npm install
 
-npm run lint          # lint com auto-fix
-npm run format        # formata o código com Prettier
+# 2. Create your env file
+cp .env.example .env
 
-npm run test          # testes unitários
-npm run test:e2e      # testes end-to-end
-npm run test:cov      # testes com relatório de cobertura
+# 3. Start PostgreSQL, Redis, Prometheus and Grafana
+docker compose up -d
+
+# 4. Apply database migrations
+npx prisma migrate dev
+
+# 5. Run the API in watch mode
+npm run start:dev
 ```
 
-Comandos úteis do Prisma:
+| Service | URL |
+|---|---|
+| API | http://localhost:3000 |
+| Grafana | http://localhost:3001 (`admin` / `admin`) |
+| Prometheus | http://localhost:9090 |
+
+PostgreSQL runs on port `5433` (not `5432`) to avoid clashing with a local instance. Redis uses `6379`: change `REDIS_PORT` / `REDIS_URL` in `.env` if needed.
+
+## Scripts
 
 ```bash
-npx prisma studio       # interface visual para inspecionar os dados
-npx prisma migrate dev  # cria e aplica uma nova migration a partir de mudanças no schema
-npx prisma format       # formata prisma/schema.prisma
-npx prisma validate     # valida o schema sem acessar o banco
+npm run start:dev       # run in watch mode
+npm run build           # compile TypeScript
+npm run start:prod      # run the production build
+
+npm run test            # unit tests
+npm run test:e2e        # e2e tests: auth guard, public routes, observability
+npm run test:cov        # coverage report
+
+npm run test:load       # k6 load test (via Docker)
+npm run test:scenarios  # security and business-rule scenarios for the dashboard
+
+npm run lint            # lint with auto-fix
+npm run format          # Prettier
 ```
 
-## Estrutura do projeto
+## Project structure
 
 ```
-src/                  # código-fonte da aplicação (módulos NestJS)
-prisma/
-  schema.prisma        # modelo de dados
-  migrations/           # histórico de migrations do banco
-docs/
-  decisions/            # ADRs — decisões arquiteturais e o porquê de cada uma
-observability/
-  prometheus/           # configuração de scrape do Prometheus
-  grafana/              # datasource e dashboards provisionados
-docker-compose.yml      # ambiente local (Postgres, Redis, Prometheus, Grafana)
-OBSERVABILITY.md        # guia de logs, métricas e dashboards
+src/
+  auth/            # register, login, refresh, JWT and role guards
+  users/           # user management and roles (ADMIN only)
+  services/        # services offered by the business
+  clients/         # client records
+  appointments/    # scheduling, availability, cancellation rules
+  metrics/         # Prometheus metrics and /metrics endpoint
+  common/          # env helpers and Redis storage for rate limiting
+  prisma/          # Prisma service
+prisma/            # schema and migrations
+load-tests/        # k6 load test and security scenarios
+observability/     # Prometheus config and provisioned Grafana dashboards
+docs/decisions/    # Architecture Decision Records
+test/              # e2e tests
 ```
-© 2026 Iasmim Vieira de Oliveira. Todos os direitos reservados. Este código não possui licença de uso livre.
+
+## Architecture decisions
+
+Each decision is documented with its context, the alternatives considered and the trade-offs accepted (in Portuguese):
+
+| ADR | Decision |
+|---|---|
+| [0001](docs/decisions/0001-multi-tenancy-e-orm.md) | Multi-tenancy strategy and Prisma as the ORM |
+| [0002](docs/decisions/0002-hash-senha-e-refresh-token.md) | argon2id for passwords and stateless refresh tokens |
+| [0003](docs/decisions/0003-remocao-do-multi-tenancy.md) | Removing multi-tenancy to keep the scope on security and observability |
+| [0004](docs/decisions/0004-rbac.md) | Role-based access control with the role in the JWT |
+| [0005](docs/decisions/0005-dominio-de-agendamento.md) | Scheduling domain and the exclusion constraint |
+| [0006](docs/decisions/0006-seguranca-de-api.md) | API security: rate limiting, Helmet, input validation, CORS |
+| [0007](docs/decisions/0007-observabilidade.md) | Observability: structured logs, metrics and dashboards |
+
+A full guide to logs, metrics and dashboards is in [OBSERVABILITY.md](OBSERVABILITY.md) (in Portuguese).
+
+## Known trade-offs and roadmap
+
+- Refresh tokens are stateless, so they can't be revoked individually before expiring. **Next:** stateful refresh tokens with rotation.
+- A role change only takes effect when the access token is refreshed.
+- Rate limiting is per IP, so users behind the same NAT share the limit. **Next:** limits per authenticated user.
+- **Next:** OpenAPI/Swagger docs, distributed tracing with OpenTelemetry, and load tests with concurrent writes.
+
+## Author
+
+**Iasmim Oliveira**, Backend & DevOps engineer · [LinkedIn](https://www.linkedin.com/in/iasmimvieiraoliveira/)
+
+© 2026 Iasmim Vieira de Oliveira. All rights reserved. This code is not licensed for reuse.

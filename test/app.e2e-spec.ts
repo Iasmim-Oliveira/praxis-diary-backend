@@ -170,6 +170,13 @@ describe('AppController (e2e)', () => {
       expect(res.text).toContain(
         'auth_login_attempts_total{result="failure"} 1',
       );
+      // Séries conhecidas nascem em 0, antes do primeiro evento.
+      expect(res.text).toContain(
+        'auth_login_attempts_total{result="success"} 0',
+      );
+      expect(res.text).toContain(
+        'appointment_conflicts_total{operation="create"} 0',
+      );
     });
 
     it('com METRICS_TOKEN definido, /metrics exige o Bearer token', async () => {

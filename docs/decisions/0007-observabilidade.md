@@ -63,6 +63,18 @@ Em produção, o ideal é somar a isso a rede: `/metrics` acessível só pela re
 
 O dashboard "Praxis Diary — API" tem quatro seções: visão geral (req/s, p95, fração dentro do RNF04, taxa de 5xx), HTTP (por rota e por status, logins), negócio (agendamentos, RN01, RN04) e processo Node (memória, event loop lag).
 
+## Decisão 5: Evidências reproduzíveis — teste de carga e cenários roteirizados
+
+Para os gráficos valerem como resultado na parte escrita do TCC, os dados precisam vir de cenários conhecidos e repetíveis, não de uso manual. Há dois roteiros versionados em `load-tests/`:
+
+- **Teste de carga do RNF04 com k6** (`npm run test:load`): carga constante de usuários virtuais sobre as leituras de uso comum da agenda, com limites `p(95)<500` e taxa de erro abaixo de 1%. O k6 roda pela imagem oficial no Docker, sem instalação.
+- **Cenários de segurança e regras de negócio** (`npm run test:scenarios`): script Node sem dependências que provoca 401, 403, 400, 404, 409 (RN01 e RN04) e força bruta no login até o 429, em rodadas espaçadas no tempo.
+
+Duas consequências no código:
+
+- **`THROTTLE_LIMIT`** permite subir o rate limit global durante o teste de carga, porque todo o tráfego do k6 sai de um único IP e bateria no limite de 100 req/min em segundos, o que mediria o rate limit e não a latência. A variável é **ignorada com `NODE_ENV=production`**, para nenhum deploy desligar a proteção por engano. Login e cadastro mantêm o limite próprio de 5/min.
+- **Os contadores de negócio nascem em 0** para todos os valores de label conhecidos. Sem isso, o primeiro incremento de cada série fica invisível para o `increase()`/`rate()`, e um teste curto (como a força bruta) não apareceria no gráfico.
+
 ## Fora do escopo (extensões futuras)
 
 - **Traces distribuídos (OpenTelemetry):** citados na fundamentação do TCC, mas não exigidos pelos RNFs. Com uma API única, o `X-Request-Id` já cobre a correlação; traces passam a valer a pena com múltiplos serviços.
@@ -74,7 +86,7 @@ O dashboard "Praxis Diary — API" tem quatro seções: visão geral (req/s, p95
 
 - Novas dependências: `nestjs-pino`, `pino-http`, `pino-pretty` (dev) e `prom-client`.
 - Novo módulo global `MetricsModule` (`src/metrics/`); `AuthService` e `AppointmentsService` passam a receber `MetricsService`.
-- Novas variáveis de ambiente: `LOG_LEVEL`, `METRICS_TOKEN`, `PROMETHEUS_PORT`, `GRAFANA_PORT`, `GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD`.
+- Novas variáveis de ambiente: `LOG_LEVEL`, `METRICS_TOKEN`, `THROTTLE_LIMIT`, `PROMETHEUS_PORT`, `GRAFANA_PORT`, `GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD`.
 - Toda nova regra de negócio relevante deve ganhar um log de negócio e, se fizer sentido medir ao longo do tempo, um contador — e o painel correspondente no dashboard versionado.
 
 ## Referências
